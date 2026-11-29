@@ -1,0 +1,8 @@
+*.sh text eol=lf
+*.png binary
+*.jpg binary
+*.ttf binary
+*.at9 binary
+*.dds binary
+*.gz binary
+*.tap binary
