@@ -15,8 +15,6 @@
 #include "../db/db.h"
 #include "../net/fetch.h"
 #include "../net/net.h"
-#include "../net/net.h"
-#include "../net/net.h"
 #include "../../core/emu.h"
 
 #define MAX_MINE 1200
@@ -24,13 +22,27 @@
 
 enum screen { SC_BOOT, SC_HOME, SC_PLAY, SC_MENU, SC_KEYS, SC_STATES, SC_BUTTONS, SC_EXTRAS };
 enum tab { TAB_MINE, TAB_LIBRARY };
+
+/* what the menu can hold; the MI_CAT_ rows open a page of their own */
+enum menu_item {
+    MI_RESUME, MI_GAMES, MI_CAT_GAME, MI_CAT_TAPE, MI_CAT_CONTROLS, MI_CAT_DISPLAY, MI_EXIT,
+    MI_SAVE, MI_LOADSTATE, MI_SHOT, MI_EXTRAS, MI_RESET,
+    MI_MACHINE, MI_TAPE, MI_LOADING,
+    MI_JOYSTICK, MI_ARROWS, MI_BUTTONS, MI_OSK, MI_KEYS,
+    MI_PICTURE, MI_SIZE, MI_WELCOME,
+    MI_COUNT
+};
+enum menu_page { MP_MAIN, MP_GAME, MP_TAPE, MP_CONTROLS, MP_DISPLAY, MP_COUNT };
 enum popup { POP_NONE, POP_GENRE, POP_TYPE, POP_DOWNLOAD };
 
 struct settings {
-    int model, joystick, arrows, picture, size, classic, tab, sort, view, welcome;
+    int model, joystick, arrows, picture, size, classic, tab, sort, view, welcome, filter;
 };
 
-enum mine_kind { MINE_BASIC, MINE_WELCOME, MINE_FILE, MINE_DOWNLOAD };
+enum mine_kind { MINE_BASIC, MINE_WELCOME, MINE_FILE, MINE_DOWNLOAD, MINE_USB };
+enum filter { FILTER_ALL, FILTER_FAVOURITES, FILTER_RECENT, FILTER_COUNT };
+#define MAX_RECENT 30
+#define USB_PORTS 8
 
 struct mine {
     char name[256];  /* the file's name */
@@ -39,6 +51,7 @@ struct mine {
     uint32_t match;  /* your own file: the title it seems to be */
     uint16_t model;  /* machine it wants, or 0 */
     uint8_t kind;
+    uint8_t usb;     /* which stick, for MINE_USB */
     bool favourite;
 };
 
@@ -92,8 +105,9 @@ struct app {
     struct app_env env;
     struct settings set;
     enum screen screen, menu_from;
-    int menu_row;
-    bool exit, paused, fast;
+    int menu_row;           /* on the page shown */
+    enum menu_page menu_page;
+    bool exit, paused, fast, rewind;
     double now, toast_until, hint_until, boot_started;
     char toast[200];
 
@@ -129,6 +143,10 @@ struct app {
     int pop_row;
     char favourites[MAX_FAVOURITES][270];
     int favourite_count;
+    char recent[MAX_RECENT][270]; /* newest first */
+    int recent_count;
+    unsigned usb_seen;            /* the sticks with a games folder at the last look */
+    double usb_look;
 
     /* the cover flow */
     float flow_at;          /* the position shown, gliding towards mine_row */
@@ -176,6 +194,8 @@ void app_go(struct app *a, enum screen s);
 /* Starts the machine on a file (model 0: the chosen machine, or what the file asks for). */
 void app_play(struct app *a, char const *path, char const *title, int model, uint32_t id);
 void app_open_menu(struct app *a);
+/* The menu_item under the cursor (tests). */
+int app_menu_item(struct app const *a);
 /* The machine for BASIC and Reset: the chosen one, or the one running. */
 int app_machine(struct app const *a);
 void app_settings_save(struct app *a);

@@ -10,8 +10,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define COVER_W 360
-#define COVER_H 560
+/* Every case is the same landscape shape, and each picture is stretched to cover it. */
+#define COVER_W 640
+#define COVER_H 450
 
 struct cover_want {
     uint32_t id;
@@ -28,5 +29,5 @@ void covers_want(struct cover_want const *want, int count);
 bool covers_take(uint32_t *id, uint32_t **pixels);
 /* The picture was dropped by the app: it may be made again. */
 void covers_forget(uint32_t id);
-/* Fits a picture into the cover shape: fills it if the shape is close, else borders it. */
+/* Stretches a picture over the whole cover: nothing cut off, no borders. */
 void covers_fit(uint32_t const *in, int w, int h, uint32_t *out);

@@ -15,7 +15,7 @@
 #include "../kbd/kbd.h"
 
 #define F5_VERSION "0.9.0"
-#define F5_BUILD 9
+#define F5_BUILD 11
 
 /* scePad button bits */
 enum {

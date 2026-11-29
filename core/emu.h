@@ -20,6 +20,8 @@ struct emu_status {
     unsigned loads;       /* counts finished load requests */
     int load_result;      /* of the latest one: 0 failed, 1 snapshot, 2 tape, 3 disk */
     unsigned underruns;
+    bool rewinding;
+    unsigned rewind_ms;   /* how far back it can still go */
     unsigned states;      /* counts finished state requests */
     bool state_ok;        /* of the latest one */
     bool state_was_load;
@@ -47,6 +49,8 @@ void emu_load(char const *path, int model);
 void emu_pause(bool paused);
 void emu_tape_toggle(void);
 void emu_fast_forward(bool on);
+/* While on, the game runs backwards through the last half minute; off carries on from there. */
+void emu_rewind(bool on);
 /* false: tapes load almost at once. true: at their real speed, with the stripes and noise. */
 void emu_classic_loading(bool on);
 

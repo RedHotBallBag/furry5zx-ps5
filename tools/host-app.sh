@@ -32,7 +32,7 @@ z = zipfile.ZipFile(sys.argv[2], "w", zipfile.ZIP_DEFLATED); z.write(sys.argv[1]
     "$PROJ/assets/demo/welcome.tap" "$W/game.zip"
 
 clang -g -std=gnu17 -O1 -Wall -Wextra -Wno-unused-function -Wno-unused-parameter -Wno-unused-variable \
-    -DAPP_NAME="\"$APP_NAME\"" -DAPP_SLUG="\"$APP_SLUG\"" \
+    -DAPP_NAME="\"$APP_NAME\"" -DAPP_SLUG="\"$APP_SLUG\"" -DF5_USB_ROOT="\"$W/data/usb\"" \
     -I"$HDR" -I"$W/gfx" -I"$PROJ/ps5/gfx" -I"$PROJ/ps5/host" -I"$PROJ/ps5/app" -I"$PROJ/ps5/kbd" \
     "$PROJ/ps5/db/db.c" "$PROJ/ps5/net/fetch.c" "$PROJ/ps5/host/net_fake.c" \
     "$PROJ"/ps5/gfx/vkr.c "$PROJ"/ps5/app/*.c "$PROJ/core/emu.c" "$W/core/core.o" "$PROJ/ps5/host/vk_host.c" "$PROJ/ps5/host/app_shots.c" \

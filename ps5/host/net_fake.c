@@ -61,21 +61,21 @@ net_get(char const *url, size_t max, uint8_t **data, size_t *len, volatile size_
         *data = malloc(*len);
         memcpy(*data, text, *len);
     } else if (strstr(url, ".jpg") && !strstr(url, "maps")) {
-        /* a cover: portrait, with a title band and a sun over hills */
-        static uint32_t art[200 * 310];
+        /* a cover: an inlay scanned with its flaps, wider than tall, with a sun over hills */
+        static uint32_t art[330 * 220];
         unsigned seed = 0;
         for (char const *c = url; *c; c++)
             seed = seed * 31 + (unsigned char)*c;
-        for (int y = 0; y < 310; y++)
-            for (int x = 0; x < 200; x++) {
-                int dx = x - 100, dy = y - 140;
-                uint32_t colour = y < 60 ? 0xff202020u : y > 220 + (x % 70) / 3 ? 0xff208040u : 0xff000000u | ((seed & 0x7f7f7f) + 0x303030);
+        for (int y = 0; y < 220; y++)
+            for (int x = 0; x < 330; x++) {
+                int dx = x - 165, dy = y - 105;
+                uint32_t colour = y < 40 ? 0xff202020u : y > 160 + (x % 70) / 3 ? 0xff208040u : 0xff000000u | ((seed & 0x7f7f7f) + 0x303030);
                 if (dx * dx + dy * dy < 2600)
                     colour = 0xff30d8ffu;
-                art[y * 200 + x] = colour;
+                art[y * 330 + x] = colour;
             }
         *data = malloc(max);
-        FILE *f = png_write("/tmp/furry5zx-cover.png", art, 200, 310, 2) ? fopen("/tmp/furry5zx-cover.png", "rb") : NULL;
+        FILE *f = png_write("/tmp/furry5zx-cover.png", art, 330, 220, 2) ? fopen("/tmp/furry5zx-cover.png", "rb") : NULL;
         if (f) {
             *len = fread(*data, 1, max, f);
             fclose(f);

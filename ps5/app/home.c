@@ -16,8 +16,13 @@
 #define ROW_H 54.0f
 #define LIST_Y 226.0f
 #define TYPE_COLS 10
+/* a stick holds its games in a folder of ours: /mnt/usb0/Furry5ZX and so on */
+#ifndef F5_USB_ROOT
+#define F5_USB_ROOT "/mnt/usb"
+#endif
 
 static char const *const sort_names[DB_SORTS] = {"Name", "Rating", "Newest"};
+static char const *const filter_names[FILTER_COUNT] = {"All games", "Favourites", "Recently played"};
 static char const type_keys[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 #define TYPE_COUNT ((int)sizeof(type_keys) - 1 + 4) /* then space, delete, clear, done */
 
@@ -94,6 +99,56 @@ favourite_toggle(struct app *a, uint32_t id, char const *name)
     rename(tmp, path);
 }
 
+/* ------------------------------------------------------- recently played */
+
+static int
+recent_find(struct app const *a, char const *key)
+{
+    for (int i = 0; i < a->recent_count; i++)
+        if (!strcmp(a->recent[i], key))
+            return i;
+    return -1;
+}
+
+static void
+recent_load(struct app *a)
+{
+    char path[320], line[270];
+    snprintf(path, sizeof(path), "%s/config/recent.txt", a->env.data_dir);
+    FILE *f = fopen(path, "r");
+    a->recent_count = 0;
+    if (!f)
+        return;
+    while (a->recent_count < MAX_RECENT && fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (line[0])
+            snprintf(a->recent[a->recent_count++], sizeof(a->recent[0]), "%s", line);
+    }
+    fclose(f);
+}
+
+/* Puts a title at the front of the list. */
+static void
+recent_add(struct app *a, uint32_t id, char const *name)
+{
+    char key[270], path[320], tmp[330];
+    favourite_key(id, name, key, sizeof(key));
+    int at = recent_find(a, key);
+    if (at < 0)
+        at = a->recent_count < MAX_RECENT ? a->recent_count++ : MAX_RECENT - 1;
+    memmove(a->recent[1], a->recent[0], (size_t)at * sizeof(a->recent[0]));
+    snprintf(a->recent[0], sizeof(a->recent[0]), "%s", key);
+    snprintf(path, sizeof(path), "%s/config/recent.txt", a->env.data_dir);
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    FILE *f = fopen(tmp, "w");
+    if (!f)
+        return;
+    for (int i = 0; i < a->recent_count; i++)
+        fprintf(f, "%s\n", a->recent[i]);
+    fclose(f);
+    rename(tmp, path);
+}
+
 /* -------------------------------------------------------------- my games */
 
 static bool
@@ -145,10 +200,8 @@ mine_add(struct app *a, enum mine_kind kind, char const *name, char const *title
 
 /* Downloads are named "Title [id mMODEL].ext". */
 static void
-scan_folder(struct app *a, char const *folder, enum mine_kind kind)
+scan_folder(struct app *a, char const *dir, enum mine_kind kind, int usb)
 {
-    char dir[320];
-    snprintf(dir, sizeof(dir), "%s/%s", a->env.data_dir, folder);
     DIR *d = opendir(dir);
     if (!d)
         return;
@@ -173,21 +226,60 @@ scan_folder(struct app *a, char const *folder, enum mine_kind kind)
                     snprintf(m->title, sizeof(m->title), "%s", db_get(a->db, i)->title);
             }
         }
+        m->usb = (uint8_t)usb;
         m->favourite = is_favourite(a, m->id, m->name);
-        if (kind == MINE_FILE) { /* the list shows names without ".tzx" and ".zip" */
+        if (kind == MINE_FILE || kind == MINE_USB) { /* the list shows names without ".tzx" and ".zip" */
             for (int pass = 0; pass < 2; pass++) {
                 char *dot = strrchr(m->title, '.');
                 if (dot && dot != m->title && strlen(dot) <= 5 && !strchr(dot, ' '))
                     *dot = 0;
             }
         }
-        if (kind == MINE_FILE && a->db) {
+        if ((kind == MINE_FILE || kind == MINE_USB) && a->db) {
             int i = db_match(a->db, m->name);
             if (i >= 0)
                 m->match = db_get(a->db, i)->number;
         }
     }
     closedir(d);
+}
+
+static void
+usb_folder(int port, char *out, size_t cap)
+{
+    snprintf(out, cap, "%s%d/Furry5ZX", F5_USB_ROOT, port);
+}
+
+/* One bit for each stick that has our folder on it. */
+static unsigned
+usb_present(void)
+{
+    unsigned mask = 0;
+    for (int i = 0; i < USB_PORTS; i++) {
+        char dir[320];
+        usb_folder(i, dir, sizeof(dir));
+        DIR *d = opendir(dir);
+        if (d) {
+            mask |= 1u << i;
+            closedir(d);
+        }
+    }
+    return mask;
+}
+
+/* Where a title stands in the filtered shelf: -1 leaves it off. */
+static int
+filter_place(struct app const *a, struct mine const *m)
+{
+    char key[270];
+    if (a->set.filter == FILTER_ALL)
+        return 0;
+    if (m->kind <= MINE_WELCOME)
+        return -1;
+    if (a->set.filter == FILTER_FAVOURITES)
+        return m->favourite ? 0 : -1;
+    favourite_key(m->id, m->name, key, sizeof(key));
+    return recent_find(a, key);
 }
 
 static void
@@ -199,14 +291,39 @@ scan_mine(struct app *a)
     a->mine_count = 0;
     mine_add(a, MINE_BASIC, "basic", "Spectrum BASIC");
     mine_add(a, MINE_WELCOME, "welcome.tap", "Furry5ZX welcome program");
-    scan_folder(a, "roms", MINE_FILE);
-    scan_folder(a, "downloads", MINE_DOWNLOAD);
+    char dir[320];
+    snprintf(dir, sizeof(dir), "%s/roms", a->env.data_dir);
+    scan_folder(a, dir, MINE_FILE, 0);
+    snprintf(dir, sizeof(dir), "%s/downloads", a->env.data_dir);
+    scan_folder(a, dir, MINE_DOWNLOAD, 0);
+    a->usb_seen = usb_present();
+    for (int i = 0; i < USB_PORTS; i++)
+        if (a->usb_seen & (1u << i)) {
+            usb_folder(i, dir, sizeof(dir));
+            scan_folder(a, dir, MINE_USB, i);
+        }
     qsort(a->mine, (size_t)a->mine_count, sizeof(a->mine[0]), mine_order);
-    a->mine_row = clampi(a->mine_row, 0, a->mine_count - 1);
+    int found = a->mine_count - 2;
+    if (a->set.filter != FILTER_ALL) {
+        int kept = 0;
+        for (int i = 0; i < a->mine_count; i++)
+            if (filter_place(a, &a->mine[i]) >= 0)
+                a->mine[kept++] = a->mine[i];
+        a->mine_count = kept;
+    }
+    if (a->set.filter == FILTER_RECENT) /* newest first */
+        for (int i = 1; i < a->mine_count; i++)
+            for (int j = i; j > 0 && filter_place(a, &a->mine[j]) < filter_place(a, &a->mine[j - 1]); j--) {
+                struct mine t = a->mine[j];
+                a->mine[j] = a->mine[j - 1];
+                a->mine[j - 1] = t;
+            }
+    a->mine_row = clampi(a->mine_row, 0, a->mine_count ? a->mine_count - 1 : 0);
     for (int i = 0; i < a->mine_count; i++)
         if (!strcmp(a->mine[i].name, keep))
             a->mine_row = i;
-    a->env.log("my games: %d files", a->mine_count - 2);
+    a->mine_top = clampi(a->mine_top, 0, a->mine_row);
+    a->env.log("my games: %d files, sticks %02x, showing %d", found, a->usb_seen, a->mine_count);
 }
 
 /* --------------------------------------------------------------- library */
@@ -224,6 +341,7 @@ void
 home_init(struct app *a)
 {
     favourites_load(a);
+    recent_load(a);
     a->query.sort = (enum db_sort)a->set.sort;
     a->tab = a->set.tab ? TAB_LIBRARY : TAB_MINE;
     a->screen_image = -1;
@@ -320,6 +438,7 @@ choose_library(struct app *a)
     a->want_model = e->model;
     struct stat st;
     if (!stat(a->want_file, &st) && st.st_size > 0) {
+        recent_add(a, a->want_id, "");
         app_play(a, a->want_file, a->want_title, a->want_model, a->want_id);
         return;
     }
@@ -334,7 +453,9 @@ choose_mine(struct app *a)
     if (a->mine_row >= a->mine_count)
         return;
     struct mine const *m = &a->mine[a->mine_row];
-    char path[600];
+    char path[600], dir[320];
+    if (m->kind > MINE_WELCOME)
+        recent_add(a, m->id, m->name);
     switch (m->kind) {
     case MINE_BASIC:
         emu_reset(a->set.model ? a->set.model : 48);
@@ -344,6 +465,10 @@ choose_mine(struct app *a)
         return;
     case MINE_WELCOME: home_welcome(a, false); return;
     case MINE_FILE: snprintf(path, sizeof(path), "%s/roms/%s", a->env.data_dir, m->name); break;
+    case MINE_USB:
+        usb_folder(m->usb, dir, sizeof(dir));
+        snprintf(path, sizeof(path), "%s/%s", dir, m->name);
+        break;
     default: snprintf(path, sizeof(path), "%s/downloads/%s", a->env.data_dir, m->name); break;
     }
     app_play(a, path, m->title, m->model, m->id);
@@ -442,6 +567,14 @@ home_input(struct app *a, struct nav const *n)
         return;
     }
     bool mine = a->tab == TAB_MINE;
+    if (mine && n->genre) { /* F2 or L3: which games are shown */
+        a->set.filter = (a->set.filter + 1) % FILTER_COUNT;
+        app_settings_save(a);
+        a->mine_row = a->mine_top = 0;
+        a->mine_count = 0; /* nothing to hold on to: start at the front */
+        scan_mine(a);
+        return;
+    }
     if (mine && n->sort) { /* F3 or R3: tapes or list */
         a->set.view = !a->set.view;
         app_settings_save(a);
@@ -453,6 +586,8 @@ home_input(struct app *a, struct nav const *n)
             struct mine *m = &a->mine[a->mine_row];
             favourite_toggle(a, m->id, m->name);
             m->favourite = is_favourite(a, m->id, m->name);
+            if (a->set.filter == FILTER_FAVOURITES)
+                scan_mine(a);
         }
         if (n->extras)
             extras_open(a, in_view(a));
@@ -476,6 +611,10 @@ home_input(struct app *a, struct nav const *n)
             struct mine *m = &a->mine[a->mine_row];
             favourite_toggle(a, m->id, m->name);
             m->favourite = is_favourite(a, m->id, m->name);
+            if (a->set.filter == FILTER_FAVOURITES) {
+                scan_mine(a);
+                return;
+            }
         } else if (!mine && in_view(a)) {
             favourite_toggle(a, in_view(a), "");
         }
@@ -525,12 +664,22 @@ home_input(struct app *a, struct nav const *n)
 void
 home_update(struct app *a)
 {
+    /* a stick put in or taken out while the shelf is up */
+    if (a->tab == TAB_MINE && a->popup == POP_NONE && a->now - a->usb_look > 2.0) {
+        a->usb_look = a->now;
+        unsigned now_there = usb_present();
+        if (now_there != a->usb_seen) {
+            app_toast(a, now_there > a->usb_seen ? "USB games added" : "USB games removed");
+            scan_mine(a);
+        }
+    }
     if (a->popup == POP_DOWNLOAD) {
         struct fetch_game g;
         fetch_game_status(&g);
         if (g.id == a->want_id && g.state == FETCH_DONE) {
             a->popup = POP_NONE;
             fetch_game_clear();
+            recent_add(a, a->want_id, "");
             app_play(a, a->want_file, a->want_title, a->want_model, a->want_id);
         } else if (g.id == a->want_id && g.state == FETCH_FAILED) {
             char text[200];
@@ -669,7 +818,11 @@ draw_list(struct app *a, struct vkr *r)
     char name[260], side[40];
     vkr_rrect(r, 54, 150, 1164, 866, 18, PANEL);
     if (mine) {
-        snprintf(name, sizeof(name), "%d of your own and downloaded files", a->mine_count - 2);
+        if (a->set.filter == FILTER_ALL)
+            snprintf(name, sizeof(name), "%s: %d of your own, USB and downloaded files", filter_names[a->set.filter],
+                     a->mine_count - 2);
+        else
+            snprintf(name, sizeof(name), "%s: %d", filter_names[a->set.filter], a->mine_count);
         vkr_text(r, VKR_SANS, 25, 90, 172, DIM, name);
     } else {
         vkr_rrect(r, 82, 164, 640, 46, 10, VKR_RGB(8, 9, 14));
@@ -684,7 +837,10 @@ draw_list(struct app *a, struct vkr *r)
         ui_text_right(r, VKR_SANS, 24, 1186, 173, DIM, name);
     }
     if (!count)
-        vkr_text(r, VKR_SANS, 28, 96, 250, DIM, "Nothing matches. Backspace to change the search.");
+        vkr_text(r, VKR_SANS, 28, 96, 250, DIM,
+                 !mine                                ? "Nothing matches. Backspace to change the search."
+                 : a->set.filter == FILTER_FAVOURITES ? "No favourites yet. F4 or Square marks one."
+                                                      : "Nothing played yet.");
     for (int k = 0; k < ROWS && top + k < count; k++) {
         int i = top + k;
         float y = LIST_Y + (float)k * ROW_H;
@@ -700,7 +856,9 @@ draw_list(struct app *a, struct vkr *r)
             title = m->title;
             favourite = m->favourite;
             snprintf(side, sizeof(side), "%s", m->kind == MINE_BASIC || m->kind == MINE_WELCOME ? "built in"
-                                               : m->kind == MINE_DOWNLOAD ? "downloaded" : "your file");
+                                               : m->kind == MINE_DOWNLOAD ? "downloaded"
+                                               : m->kind == MINE_USB      ? "USB"
+                                                                          : "your file");
         } else {
             struct db_entry const *e = db_get(a->db, a->results[i]);
             title = e->title;
@@ -797,13 +955,25 @@ home_draw(struct app *a, struct vkr *r, struct app_input const *in)
         vkr_text(r, VKR_SANS, 30, 96, 200, BAD, "The games database could not be loaded.");
     } else if (a->tab == TAB_MINE && !a->set.view) {
         flow_draw(a, r);
+        /* which games are on the shelf */
+        float fx = VKR_W * 0.5f - 330.0f;
+        for (int i = 0; i < FILTER_COUNT; i++) {
+            bool on = i == a->set.filter;
+            vkr_rrect(r, fx, 140, 204, 44, 22, on ? VKR_RGB(58, 62, 90) : VKR_RGBA(34, 36, 50, 140));
+            ui_text_centre(r, on ? VKR_SANS_BOLD : VKR_SANS, 22, fx + 102, 149, on ? ACCENT : DIM, filter_names[i]);
+            fx += 228.0f;
+        }
+        if (!a->mine_count)
+            ui_text_centre(r, VKR_SANS, 32, VKR_W * 0.5f, 460, DIM,
+                           a->set.filter == FILTER_FAVOURITES ? "No favourites yet. F4 or Square marks one."
+                                                              : "Nothing played yet.");
     } else {
         draw_list(a, r);
         draw_details(a, r);
     }
     vkr_text(r, VKR_SANS, 22, 62, 1036, DIM,
              a->tab == TAB_MINE
-                 ? "Enter / Cross: play     F3 / R3: tapes or list     F4 / Square: favourite     F5 / touchpad: extras     Tab / R1: library     F1 / Options: settings"
+                 ? "Enter / Cross: play   F2 / L3: show   F3 / R3: tapes or list   F4 / Square: favourite   F5 / touchpad: extras   Tab / R1: library   F1 / Options: settings"
                  : "Enter / Cross: play     F2 / L3: genre     F3 / R3: sort     F4 / Square: favourite     F5 / touchpad: extras     Tab / L1: my games     F1 / Options: settings");
     if (a->popup != POP_NONE)
         draw_popup(a, r);

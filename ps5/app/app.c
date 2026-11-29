@@ -11,9 +11,50 @@
 #include <string.h>
 #include <sys/stat.h>
 
-enum menu_item {
-    MI_RESUME, MI_GAMES, MI_SAVE, MI_LOADSTATE, MI_OSK, MI_BUTTONS, MI_EXTRAS, MI_SHOT, MI_MACHINE, MI_RESET, MI_TAPE,
-    MI_LOADING, MI_JOYSTICK, MI_ARROWS, MI_PICTURE, MI_SIZE, MI_WELCOME, MI_KEYS, MI_EXIT, MI_COUNT
+static char const *const menu_labels[MI_COUNT] = {
+    [MI_RESUME] = "Resume",
+    [MI_GAMES] = "Back to games",
+    [MI_CAT_GAME] = "Saves and extras",
+    [MI_CAT_TAPE] = "Machine and tape",
+    [MI_CAT_CONTROLS] = "Controls",
+    [MI_CAT_DISPLAY] = "Picture and start-up",
+    [MI_EXIT] = "Exit to PS5",
+    [MI_SAVE] = "Save state",
+    [MI_LOADSTATE] = "Load state",
+    [MI_SHOT] = "Take a screenshot",
+    [MI_EXTRAS] = "Instructions, maps, cheats",
+    [MI_RESET] = "Reset",
+    [MI_MACHINE] = "Machine",
+    [MI_TAPE] = "Tape: play or stop",
+    [MI_LOADING] = "Tape loading",
+    [MI_JOYSTICK] = "Joystick",
+    [MI_ARROWS] = "Arrow keys",
+    [MI_BUTTONS] = "Controller buttons",
+    [MI_OSK] = "On-screen keyboard",
+    [MI_KEYS] = "Keyboard and pad guide",
+    [MI_PICTURE] = "Picture",
+    [MI_SIZE] = "Picture size",
+    [MI_WELCOME] = "Welcome program at start",
+};
+/* what is inside each category */
+static char const *const menu_notes[MI_COUNT] = {
+    [MI_CAT_GAME] = "Save, load, screenshot, cheats, reset",
+    [MI_CAT_TAPE] = "Which Spectrum, and the tape",
+    [MI_CAT_CONTROLS] = "Joystick, keys, buttons, guide",
+    [MI_CAT_DISPLAY] = "Screen look and welcome program",
+};
+#define PAGE_ROWS 7
+static struct {
+    char const *title;
+    int opened_by, count;
+    int item[PAGE_ROWS];
+} const pages[MP_COUNT] = {
+    [MP_MAIN] = {"Menu", MI_RESUME, 7,
+                 {MI_RESUME, MI_GAMES, MI_CAT_GAME, MI_CAT_TAPE, MI_CAT_CONTROLS, MI_CAT_DISPLAY, MI_EXIT}},
+    [MP_GAME] = {"Saves and extras", MI_CAT_GAME, 5, {MI_SAVE, MI_LOADSTATE, MI_SHOT, MI_EXTRAS, MI_RESET}},
+    [MP_TAPE] = {"Machine and tape", MI_CAT_TAPE, 3, {MI_MACHINE, MI_TAPE, MI_LOADING}},
+    [MP_CONTROLS] = {"Controls", MI_CAT_CONTROLS, 5, {MI_JOYSTICK, MI_ARROWS, MI_BUTTONS, MI_OSK, MI_KEYS}},
+    [MP_DISPLAY] = {"Picture and start-up", MI_CAT_DISPLAY, 3, {MI_PICTURE, MI_SIZE, MI_WELCOME}},
 };
 
 /* the Machine setting: 0 lets each game have the machine it was made for */
@@ -71,6 +112,7 @@ settings_load(struct app *a)
         if (!strcmp(key, "tab")) a->set.tab = clampi(value, 0, 1);
         if (!strcmp(key, "view")) a->set.view = clampi(value, 0, 1);
         if (!strcmp(key, "welcome")) a->set.welcome = clampi(value, 0, 1);
+        if (!strcmp(key, "filter")) a->set.filter = clampi(value, 0, FILTER_COUNT - 1);
         if (!strcmp(key, "sort")) a->set.sort = clampi(value, 0, DB_SORTS - 1);
     }
     fclose(f);
@@ -87,9 +129,9 @@ app_settings_save(struct app *a)
         a->env.log("settings: cannot write %s", tmp);
         return;
     }
-    fprintf(f, "machine %d\njoystick %d\narrows %d\npicture %d\nsize %d\nclassic %d\ntab %d\nsort %d\nview %d\nwelcome %d\n", a->set.model,
+    fprintf(f, "machine %d\njoystick %d\narrows %d\npicture %d\nsize %d\nclassic %d\ntab %d\nsort %d\nview %d\nwelcome %d\nfilter %d\n", a->set.model,
             a->set.joystick, a->set.arrows, a->set.picture, a->set.size, a->set.classic, a->set.tab, a->set.sort, a->set.view,
-            a->set.welcome);
+            a->set.welcome, a->set.filter);
     fclose(f);
     rename(tmp, path);
 }
@@ -198,8 +240,15 @@ void
 app_open_menu(struct app *a)
 {
     a->menu_from = a->screen;
-    a->menu_row = a->at_welcome && a->screen == SC_PLAY ? MI_GAMES : MI_RESUME;
+    a->menu_page = MP_MAIN;
+    a->menu_row = a->at_welcome && a->screen == SC_PLAY ? 1 : 0; /* after the welcome: Back to games */
     app_go(a, SC_MENU);
+}
+
+int
+app_menu_item(struct app const *a)
+{
+    return pages[a->menu_page].item[a->menu_row];
 }
 
 char const *
@@ -217,9 +266,9 @@ app_machine(struct app const *a)
 /* ---------------------------------------------------------------- menus */
 
 static void
-change(struct app *a, int row, int dir)
+change(struct app *a, int item, int dir)
 {
-    switch (row) {
+    switch (item) {
     case MI_MACHINE: {
         int i = 0;
         while (i < CHOICES - 1 && choices[i] != a->set.model)
@@ -250,17 +299,37 @@ change(struct app *a, int row, int dir)
 static void
 menu_input(struct app *a, struct nav const *n)
 {
-    if (n->up) a->menu_row = (a->menu_row + MI_COUNT - 1) % MI_COUNT;
-    if (n->down) a->menu_row = (a->menu_row + 1) % MI_COUNT;
-    if (n->left) change(a, a->menu_row, -1);
-    if (n->right) change(a, a->menu_row, 1);
-    if (n->back || n->menu) {
+    int count = pages[a->menu_page].count;
+    if (n->up) a->menu_row = (a->menu_row + count - 1) % count;
+    if (n->down) a->menu_row = (a->menu_row + 1) % count;
+    int item = app_menu_item(a);
+    if (n->left) change(a, item, -1);
+    if (n->right) change(a, item, 1);
+    if (n->menu) {
         app_go(a, a->menu_from);
+        return;
+    }
+    if (n->back) { /* from a page to the menu, with its category chosen; from the menu, away */
+        if (a->menu_page == MP_MAIN) {
+            app_go(a, a->menu_from);
+            return;
+        }
+        int category = pages[a->menu_page].opened_by;
+        a->menu_page = MP_MAIN;
+        a->menu_row = 0;
+        while (a->menu_row < pages[MP_MAIN].count - 1 && app_menu_item(a) != category)
+            a->menu_row++;
         return;
     }
     if (!n->ok)
         return;
-    switch (a->menu_row) {
+    for (int p = MP_MAIN + 1; p < MP_COUNT; p++)
+        if (pages[p].opened_by == item) {
+            a->menu_page = (enum menu_page)p;
+            a->menu_row = 0;
+            return;
+        }
+    switch (item) {
     case MI_RESUME: app_go(a, SC_PLAY); break;
     case MI_GAMES: home_open(a); break;
     case MI_SAVE: play_states_open(a, false); break;
@@ -290,7 +359,7 @@ menu_input(struct app *a, struct nav const *n)
         break;
     case MI_KEYS: app_go(a, SC_KEYS); break;
     case MI_EXIT: a->exit = true; break;
-    default: change(a, a->menu_row, 1); break;
+    default: change(a, item, 1); break;
     }
 }
 
@@ -304,7 +373,7 @@ input(struct app *a, struct app_input const *in, double now, struct emu_status c
     uint16_t usages[KBD_PRESSES + KBD_MAX_KEYS];
     uint8_t tap_mods = 0;
     int taps = 0;
-    bool menu_key = false, esc_key = false, fast_key = false;
+    bool menu_key = false, esc_key = false, fast_key = false, back_key = false;
     enum screen const was = a->screen;
 
     /* keys that went down since the last frame, however briefly */
@@ -368,6 +437,8 @@ input(struct app *a, struct app_input const *in, double now, struct emu_status c
     }
     for (int i = 0; i < k->key_count; i++)
         fast_key |= k->keys[i] == 0x43; /* F10 */
+    for (int i = 0; i < k->key_count; i++)
+        back_key |= k->keys[i] == 0x40; /* F7 */
 
     if (was == SC_PLAY) {
         struct core_input ci, tapped;
@@ -394,12 +465,16 @@ input(struct app *a, struct app_input const *in, double now, struct emu_status c
         if (in->pressed & PAD_TOUCHPAD)
             play_osk_toggle(a);
         bool fast = fast_key || (pad & PAD_R2);
+        bool rewind = back_key || (pad & PAD_L2);
         if (menu_key || esc_key || (in->pressed & PAD_OPTIONS)) {
             app_open_menu(a);
             ci = (struct core_input){.extended_key = -1};
             fast = false;
+            rewind = false;
         }
         emu_set_input(&ci);
+        if (rewind != a->rewind)
+            emu_rewind(a->rewind = rewind);
         if (fast != a->fast)
             emu_fast_forward(a->fast = fast);
         return;
@@ -511,22 +586,26 @@ draw_menu(struct app *a, struct vkr *r, struct emu_status const *st, struct app_
 {
     char value[64], line[320], name[260];
     vkr_rect(r, 0, 0, VKR_W, VKR_H, VKR_RGBA(4, 4, 10, 150));
-    vkr_rrect(r, 90, 30, 860, 1020, 22, PANEL);
+    vkr_rrect(r, 90, 30, 860, 1020, 22, VKR_RGB(19, 20, 29)); /* solid: the picture behind never shows through */
     ui_stripes(r, 760, 30, 30, 80);
     vkr_text(r, VKR_SANS_BOLD, 40, 130, 46, WHITE, "Furry5ZX");
     snprintf(line, sizeof(line), "v%s beta, build %02d", F5_VERSION, F5_BUILD);
     vkr_text(r, VKR_MONO, 19, 134, 96, DIM, line);
-    static char const *const labels[MI_COUNT] = {"Resume", "Back to games", "Save state", "Load state", "On-screen keyboard",
-                                                 "Controller buttons", "Instructions, maps, cheats", "Take a screenshot", "Machine", "Reset", "Tape: play or stop",
-                                                 "Tape loading", "Joystick", "Arrow keys", "Picture", "Picture size", "Welcome program at start",
-                                                 "Keyboard and pad guide", "Exit to PS5"};
-    for (int i = 0; i < MI_COUNT; i++) {
-        float y = 130.0f + (float)i * 46.0f;
-        bool on = i == a->menu_row;
-        if (on)
-            vkr_rrect(r, 118, y - 6, 804, 44, 10, ACCENT);
+    vkr_text(r, VKR_SANS_BOLD, 32, 140, 140, ACCENT, pages[a->menu_page].title);
+    for (int row = 0; row < pages[a->menu_page].count; row++) {
+        int i = pages[a->menu_page].item[row];
+        bool category = menu_notes[i] != NULL, on = row == a->menu_row;
+        /* the main menu's rows are taller: a category says what is in it */
+        float step = a->menu_page == MP_MAIN ? 104.0f : 78.0f, tall = step - 12.0f;
+        float y = 200.0f + (float)row * step;
+        vkr_rrect(r, 118, y, 804, tall, 14, on ? ACCENT : VKR_RGBA(255, 255, 255, 10));
         uint32_t c = on ? VKR_RGB(20, 20, 26) : WHITE;
-        vkr_text(r, on ? VKR_SANS_BOLD : VKR_SANS, 27, 140, y, c, labels[i]);
+        float text_y = category ? y + 14.0f : y + (tall - 38.0f) * 0.5f;
+        vkr_text(r, VKR_SANS_BOLD, 30, 146, text_y, c, menu_labels[i]);
+        if (category) {
+            vkr_text(r, VKR_SANS, 21, 146, y + 54, on ? c : DIM, menu_notes[i]);
+            ui_text_right(r, VKR_SANS_BOLD, 38, 892, y + 22, on ? c : DIM, ">");
+        }
         value[0] = 0;
         switch (i) {
         case MI_MACHINE:
@@ -546,9 +625,11 @@ draw_menu(struct app *a, struct vkr *r, struct emu_status const *st, struct app_
         case MI_WELCOME: snprintf(value, sizeof(value), "%s", a->set.welcome ? "On" : "Off"); break;
         }
         if (value[0])
-            ui_text_right(r, VKR_SANS, 25, 898, y + 1, on ? c : DIM, value);
+            ui_text_right(r, VKR_SANS, 26, 896, text_y + 3, on ? c : DIM, value);
     }
-    vkr_text(r, VKR_SANS, 18, 134, 1018, DIM, "Up and Down choose, Left and Right change, Enter or Cross confirms");
+    vkr_text(r, VKR_SANS, 20, 134, 1010, DIM,
+             a->menu_page == MP_MAIN ? "Enter or Cross: choose     Circle or Esc: close"
+                                     : "Left and Right change     Enter or Cross choose     Circle or Esc: back");
 
     vkr_rrect(r, 1010, 860, 820, 150, 18, PANEL);
     vkr_text(r, VKR_SANS_BOLD, 28, 1045, 880, in->kbd.connected ? VKR_RGB(90, 220, 130) : ACCENT,
@@ -575,6 +656,7 @@ draw_keys(struct vkr *r)
         {"F4", "tape play or stop"},
         {"F5", "reset"},
         {"F6", "change what the arrows do"},
+        {"F7 (hold)", "rewind"},
         {"F8", "back to the games"},
         {"F9 / F11", "screenshot, on-screen keyboard"},
         {"F10 (hold)", "fast forward"},
@@ -582,7 +664,7 @@ draw_keys(struct vkr *r)
     static char const *const pad[][2] = {
         {"D-pad, left stick", "joystick"}, {"Cross", "fire"},   {"Square", "SPACE"},  {"Triangle", "ENTER"},
         {"Circle", "0"},                   {"L1", "1"},         {"R1", "2"},          {"R2 (hold)", "fast forward"},
-        {"Touchpad", "on-screen keyboard"}, {"Options", "menu"},  {"", ""},           {"", "Change them per game in"},
+        {"Touchpad", "on-screen keyboard"}, {"Options", "menu"},  {"L2 (hold)", "rewind"}, {"", "Change them per game in"},
         {"", "the menu: Controller buttons"},
     };
     vkr_rect(r, 0, 0, VKR_W, VKR_H, VKR_RGBA(4, 4, 10, 190));
@@ -591,7 +673,7 @@ draw_keys(struct vkr *r)
     vkr_text(r, VKR_SANS_BOLD, 44, 135, 88, WHITE, "Keyboard and pad guide");
     vkr_text(r, VKR_SANS_BOLD, 30, 135, 180, ACCENT, "Keyboard");
     for (size_t i = 0; i < sizeof(keyboard) / sizeof(keyboard[0]); i++) {
-        float y = 226.0f + (float)i * 45.0f;
+        float y = 224.0f + (float)i * 43.0f;
         vkr_text(r, VKR_SANS_BOLD, 26, 135, y, WHITE, keyboard[i][0]);
         vkr_text(r, VKR_SANS, 26, 400, y, DIM, keyboard[i][1]);
     }
@@ -636,6 +718,8 @@ app_frame(struct app *a, struct app_input const *in, double now, struct vkr *r)
         emu_pause(a->paused = paused);
         if (paused && a->fast)
             emu_fast_forward(a->fast = false);
+        if (paused && a->rewind)
+            emu_rewind(a->rewind = false);
     }
     emu_status(&st);
     if (st.loads != a->loads_seen) {
@@ -686,6 +770,11 @@ app_frame(struct app *a, struct app_input const *in, double now, struct vkr *r)
     else if (a->screen == SC_PLAY) {
         if (a->fast)
             vkr_text(r, VKR_SANS_BOLD, 30, 40, 40, ACCENT, "FAST");
+        if (st.rewinding) {
+            char back[60];
+            snprintf(back, sizeof(back), "REWIND  %u s left", (st.rewind_ms + 999) / 1000);
+            vkr_text(r, VKR_SANS_BOLD, 30, 40, 120, ACCENT, back);
+        }
         if (st.tape_loading)
             vkr_text(r, VKR_SANS_BOLD, 30, 40, 80, ACCENT, "TAPE");
         if (a->osk)

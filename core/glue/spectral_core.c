@@ -145,13 +145,10 @@ struct state_header {
     uint64_t pins, ticks, ts;
 };
 
-bool
-core_state_save(char const *path)
+static bool
+state_write(FILE *f)
 {
     struct state_header h = {.magic = {'F', '5', 'Z', 'X'}, .version = 1};
-    FILE *f = fopen(path, "wb");
-    if (!f)
-        return false;
     h.flash = ZX_FLASHLOAD && TAP_sof;
     h.position = h.flash ? (int64_t)(TAP_pof - TAP_sof) : (int64_t)voc_pos;
     h.playing = mic_on;
@@ -159,26 +156,14 @@ core_state_save(char const *path)
     h.pins = pins;
     h.ticks = ticks;
     h.ts = TS;
-    bool ok = fwrite(&h, sizeof(h), 1, f) == 1 && export_state(f) != 0;
-    ok = !fclose(f) && ok;
-    if (!ok)
-        remove(path);
-    return ok;
+    return fwrite(&h, sizeof(h), 1, f) == 1 && export_state(f) != 0;
 }
 
-bool
-core_state_load(char const *path)
+static bool
+state_read(FILE *f)
 {
     struct state_header h;
-    FILE *f = fopen(path, "rb");
-    if (!f)
-        return false;
-    /* a state is the header and some 330 KB: refuse a short one before it touches the machine */
-    bool ok = !fseek(f, 0, SEEK_END) && ftell(f) > 20 * 0x4000 && !fseek(f, 0, SEEK_SET) &&
-              fread(&h, sizeof(h), 1, f) == 1 && !memcmp(h.magic, "F5ZX", 4) && h.version == 1 &&
-              import_state(f, KEEP_MEDIA) != 0;
-    fclose(f);
-    if (!ok)
+    if (fread(&h, sizeof(h), 1, f) != 1 || memcmp(h.magic, "F5ZX", 4) || h.version != 1 || !import_state(f, KEEP_MEDIA))
         return false;
     if (h.flash) {
         if (TAP_sof && h.position >= 0 && h.position <= TAP_eof - TAP_sof)
@@ -193,6 +178,51 @@ core_state_load(char const *path)
     TS = h.ts;
     g_audio_count = 0;
     return true;
+}
+
+bool
+core_state_save(char const *path)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f)
+        return false;
+    bool ok = state_write(f);
+    ok = !fclose(f) && ok;
+    if (!ok)
+        remove(path);
+    return ok;
+}
+
+bool
+core_state_load(char const *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return false;
+    /* a state is the header and some 330 KB: refuse a short one before it touches the machine */
+    bool ok = !fseek(f, 0, SEEK_END) && ftell(f) > 20 * 0x4000 && !fseek(f, 0, SEEK_SET) && state_read(f);
+    fclose(f);
+    return ok;
+}
+
+size_t
+core_snapshot_save(void *buffer, size_t size)
+{
+    core_mem.at = buffer;
+    core_mem.size = size;
+    core_mem.used = 0;
+    return state_write(CORE_MEM_FILE) ? core_mem.used : 0;
+}
+
+bool
+core_snapshot_load(void const *buffer, size_t length)
+{
+    if (length <= 20 * 0x4000)
+        return false;
+    core_mem.at = (unsigned char *)buffer; /* only read */
+    core_mem.size = length;
+    core_mem.used = 0;
+    return state_read(CORE_MEM_FILE);
 }
 
 uint8_t

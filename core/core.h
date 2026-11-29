@@ -59,6 +59,10 @@ bool core_basic_mode(void);
 /* The whole machine to a file and back. The tape in the deck stays; its position is restored. */
 bool core_state_save(char const *path);
 bool core_state_load(char const *path);
+/* The same in memory, for rewind. Save returns the length used, or 0 if it does not fit. */
+#define CORE_SNAPSHOT_MAX (360u * 1024u)
+size_t core_snapshot_save(void *buffer, size_t size);
+bool core_snapshot_load(void const *buffer, size_t length);
 /* Cheats. Bank 0 to 7 is a RAM page; 8 or more means the address as the processor sees it now. */
 uint8_t core_peek_bank(int bank, uint16_t address);
 void core_poke(int bank, uint16_t address, uint8_t value);

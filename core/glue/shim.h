@@ -21,6 +21,40 @@
 #include <time.h>
 #include <unistd.h>
 
+/*
+ * A save state can go to memory instead of a file (rewind): the one FILE pointer below stands for
+ * the buffer, and every other file behaves as usual.
+ */
+static struct {
+    unsigned char *at;
+    size_t size, used;
+} core_mem;
+#define CORE_MEM_FILE ((FILE *)(void *)&core_mem)
+static inline size_t
+core_fwrite(const void *p, size_t size, size_t n, FILE *f)
+{
+    if (f != CORE_MEM_FILE)
+        return fwrite(p, size, n, f);
+    if (size * n > core_mem.size - core_mem.used)
+        return 0;
+    memcpy(core_mem.at + core_mem.used, p, size * n);
+    core_mem.used += size * n;
+    return n;
+}
+static inline size_t
+core_fread(void *p, size_t size, size_t n, FILE *f)
+{
+    if (f != CORE_MEM_FILE)
+        return fread(p, size, n, f);
+    if (size * n > core_mem.size - core_mem.used)
+        return 0;
+    memcpy(p, core_mem.at + core_mem.used, size * n);
+    core_mem.used += size * n;
+    return n;
+}
+#define fwrite core_fwrite
+#define fread core_fread
+
 /* the core prints a lot; it goes nowhere */
 static inline int core_quiet(const char *fmt, ...) { (void)fmt; return 0; }
 static inline int core_quiet_s(const char *s) { (void)s; return 0; }

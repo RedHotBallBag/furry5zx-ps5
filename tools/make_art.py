@@ -103,17 +103,41 @@ def banner():
 def main():
     home()
     banner()
-    s = 4  # draw large, then shrink for smooth edges
-    im = Image.new("RGB", (512 * s, 512 * s), (12, 13, 20))
+    icon()
+
+
+def icon():
+    """The miner's cassette, square: the name above, him standing on the cavern floor."""
+    s = 3  # draw large, then shrink for smooth edges
+    n = 512 * s
+    im = Image.new("RGB", (n, n))
     d = ImageDraw.Draw(im)
-    for i, col in enumerate([(214, 40, 48), (250, 205, 40), (40, 180, 80), (30, 160, 220)]):
-        x = (220 + i * 62) * s
-        d.polygon([(x, 512 * s), (x + 62 * s, 512 * s), (x + 262 * s, 250 * s), (x + 200 * s, 250 * s)], fill=col)
-    big = ImageFont.truetype(FONT, 112 * s)
-    d.text((40 * s, 52 * s), "Furry", font=big, fill=(238, 240, 246))
-    d.text((40 * s, 172 * s), "5ZX", font=big, fill=(250, 205, 40))
-    small = ImageFont.truetype(FONT, 34 * s)
-    d.text((44 * s, 436 * s), "ZX Spectrum", font=small, fill=(238, 240, 246))
+    for y in range(n):
+        t = y / n
+        d.line([(0, y), (n, y)], fill=tuple(int(a + (b - a) * t) for a, b in zip((22, 27, 70), (6, 6, 18))))
+    for i, col in enumerate(STRIPES):
+        x = (292 + i * 52) * s
+        d.polygon([(x, n), (x + 52 * s, n), (x + 202 * s, 196 * s), (x + 150 * s, 196 * s)], fill=col)
+    # a lamp's pool of light behind him
+    glow = Image.new("L", (512, 512), 0)
+    g = ImageDraw.Draw(glow)
+    for r in range(190, 0, -5):
+        g.ellipse([170 - r, 320 - r, 170 + r, 320 + r], fill=int(105 * (1 - r / 190)))
+    im.paste(Image.new("RGB", im.size, (255, 214, 130)), (0, 0), glow.resize(im.size, Image.BICUBIC))
+    d = ImageDraw.Draw(im)
+    for x in range(0, 540, 48):
+        d.rectangle([x * s, 440 * s, (x + 44) * s, 470 * s], fill=(120, 92, 66))
+        d.rectangle([(x - 24) * s, 474 * s, (x + 20) * s, 504 * s], fill=(90, 69, 49))
+    miner = Image.open(os.path.join(ROOT, "assets", "art", "miner.png")).convert("RGBA")
+    miner = miner.crop(miner.getchannel("A").getbbox())
+    height = 270
+    width = int(height * miner.width / miner.height)
+    big = miner.resize((width * s, height * s), Image.NEAREST)
+    im.paste(big, (52 * s, (444 - height) * s), big)
+    title = ImageFont.truetype(FONT, 108 * s)
+    left = (n - d.textlength("Furry5ZX", font=title)) / 2
+    d.text((left, 30 * s), "Furry", font=title, fill=WHITE)
+    d.text((left + d.textlength("Furry", font=title), 30 * s), "5ZX", font=title, fill=YELLOW)
     out = os.path.join(ROOT, "sce_sys", "icon0.png")
     im.resize((512, 512), Image.LANCZOS).save(out)
     print(out)

@@ -40,27 +40,12 @@ static struct {
 void
 covers_fit(uint32_t const *in, int w, int h, uint32_t *out)
 {
-    float shape = (float)w / (float)h, want = (float)COVER_W / (float)COVER_H;
-    /* close to a cassette's shape: fill and trim; otherwise show it whole on black */
-    bool fill = shape > want * 0.82f && shape < want * 1.25f;
-    float sx = (float)COVER_W / (float)w, sy = (float)COVER_H / (float)h;
-    float scale = fill ? (sx > sy ? sx : sy) : (sx < sy ? sx : sy);
-    float ox = ((float)COVER_W - (float)w * scale) * 0.5f, oy = ((float)COVER_H - (float)h * scale) * 0.5f;
     for (int y = 0; y < COVER_H; y++)
         for (int x = 0; x < COVER_W; x++) {
-            float fx0 = ((float)x - ox) / scale, fx1 = ((float)x + 1 - ox) / scale;
-            float fy0 = ((float)y - oy) / scale, fy1 = ((float)y + 1 - oy) / scale;
-            int x0 = (int)fx0, x1 = (int)fx1, y0 = (int)fy0, y1 = (int)fy1;
-            if (fx1 <= 0 || fy1 <= 0 || fx0 >= (float)w || fy0 >= (float)h) {
-                out[y * COVER_W + x] = 0xff0c0a0au;
-                continue;
-            }
-            if (x0 < 0) x0 = 0;
-            if (y0 < 0) y0 = 0;
+            int x0 = (int)((long long)x * w / COVER_W), x1 = (int)((long long)(x + 1) * w / COVER_W);
+            int y0 = (int)((long long)y * h / COVER_H), y1 = (int)((long long)(y + 1) * h / COVER_H);
             if (x1 <= x0) x1 = x0 + 1;
             if (y1 <= y0) y1 = y0 + 1;
-            if (x1 > w) x1 = w;
-            if (y1 > h) y1 = h;
             unsigned sum[3] = {0, 0, 0}, n = 0;
             int step_x = (x1 - x0) / 6 + 1, step_y = (y1 - y0) / 6 + 1;
             for (int j = y0; j < y1; j += step_y)
@@ -71,8 +56,6 @@ covers_fit(uint32_t const *in, int w, int h, uint32_t *out)
                     sum[2] += (c >> 16) & 255;
                     n++;
                 }
-            if (!n)
-                n = 1;
             out[y * COVER_W + x] = 0xff000000u | (sum[2] / n) << 16 | (sum[1] / n) << 8 | (sum[0] / n);
         }
 }

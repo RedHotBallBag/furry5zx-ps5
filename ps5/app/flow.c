@@ -13,10 +13,12 @@
 #include <string.h>
 #include <sys/stat.h>
 
-#define SHOWN 5          /* tapes each side of the middle one */
-#define CARD_W 344.0f
-#define CARD_H 535.0f
+#define SHOWN 4          /* tapes each side of the middle one */
+/* the middle case, standing on the shelf */
+#define CARD_H 480.0f
+#define CARD_W (CARD_H * (float)COVER_W / (float)COVER_H)
 #define MIDDLE_Y 455.0f
+#define FLOOR_Y 715.0f
 
 static int
 wrap(int v, int count)
@@ -180,15 +182,15 @@ draw_tape(struct app *a, struct vkr *r, int index, float at)
 {
     struct mine const *m = &a->mine[index];
     float side = at < 0 ? -1.0f : 1.0f, d = at * side, near = d < 1.0f ? d : 1.0f;
-    float cx = VKR_W * 0.5f + side * (d < 1.0f ? d * 330.0f : 330.0f + (d - 1.0f) * 150.0f);
+    float cx = VKR_W * 0.5f + side * (d < 1.0f ? d * 500.0f : 500.0f + (d - 1.0f) * 150.0f);
     float scale = 1.0f - 0.20f * near - (d > 1.0f ? 0.025f * (d - 1.0f) : 0.0f);
+    int own = cover_of(a, title_of(m));
+    int image = m->kind == MINE_WELCOME ? a->welcome_image : m->kind == MINE_BASIC ? a->basic_image : own;
     float h = CARD_H * scale, w = CARD_W * scale * (1.0f - 0.40f * near);
     /* tapes at the sides turn to face the middle: the edge near the middle is further away */
     float left = 1.0f + (at > 0 ? 0.34f * near : 0.0f), right = 1.0f + (at < 0 ? 0.34f * near : 0.0f);
-    float cy = MIDDLE_Y + 14.0f * near;
+    float cy = FLOOR_Y - h * 0.5f - 14.0f * near;
     int level = (int)(255.0f - 120.0f * near - (d > 1.0f ? 14.0f * (d - 1.0f) : 0.0f));
-    int own = cover_of(a, title_of(m));
-    int image = m->kind == MINE_WELCOME ? a->welcome_image : m->kind == MINE_BASIC ? a->basic_image : own;
     bool drawn = image < 0;
     if (drawn)
         image = a->dummy_image[(unsigned)(m->title[0] + m->title[1]) % DUMMY_COVERS];
@@ -206,9 +208,9 @@ draw_tape(struct app *a, struct vkr *r, int index, float at)
     vkr_image_reflection(r, image, cx - w * 0.5f, cy + b, w, h, left, right, 0.24f, shade(level, 70));
 
     if (drawn && d < 0.04f) {
-        /* the drawn covers leave room at the top for the name */
-        float x = cx - w * 0.5f + 24.0f, y = cy - h * 0.5f + 70.0f;
-        ui_wrap(r, VKR_SANS_BOLD, 34, x, y, w - 48.0f, 3, WHITE, m->title);
+        /* the drawn covers leave room on the right for the name */
+        float x = cx - w * 0.5f + w * 0.44f, y = cy - h * 0.5f + h * 0.19f;
+        ui_wrap(r, VKR_SANS_BOLD, 38, x, y, w * 0.52f, 4, WHITE, m->title);
     }
     if (m->favourite)
         ui_star(r, cx + w * 0.5f - 16.0f, cy - h * 0.5f / right + 4.0f, 20.0f * scale, ACCENT);
@@ -244,7 +246,7 @@ flow_draw(struct app *a, struct vkr *r)
 
     vkr_glow(r, VKR_W * 0.5f, MIDDLE_Y, 520.0f, VKR_RGBA(60, 90, 200, 70), 0.35f);
     /* the shelf */
-    vkr_rect_grad(r, 0, MIDDLE_Y + CARD_H * 0.5f + 12.0f, VKR_W, 150.0f, VKR_RGBA(40, 44, 70, 90), VKR_RGBA(4, 4, 9, 0));
+    vkr_rect_grad(r, 0, FLOOR_Y + 19.0f, VKR_W, 150.0f, VKR_RGBA(40, 44, 70, 90), VKR_RGBA(4, 4, 9, 0));
 
     /* farthest first, so the middle one is on top; with few files each shows once */
     int each = (a->mine_count - 1) / 2, other = a->mine_count / 2;
@@ -260,7 +262,8 @@ flow_draw(struct app *a, struct vkr *r)
     ui_fit(r, VKR_SANS_BOLD, 46, 1500, m->title, name, sizeof(name));
     ui_text_centre(r, VKR_SANS_BOLD, 46, VKR_W * 0.5f, 842, WHITE, name);
     int index = a->db && title_of(m) ? db_find(a->db, title_of(m)) : -1;
-    char const *from = m->kind == MINE_BASIC ? "Type at the BASIC prompt"
+    char const *from = m->kind == MINE_USB     ? "From your USB stick"
+                       : m->kind == MINE_BASIC ? "Type at the BASIC prompt"
                        : m->kind == MINE_WELCOME ? "Our keyboard check"
                        : m->kind == MINE_DOWNLOAD ? "Downloaded" : "Your file";
     if (index >= 0) {

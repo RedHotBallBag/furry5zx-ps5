@@ -7,9 +7,11 @@
  */
 #include <dirent.h>
 #include <stdarg.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include "../../core/core.h"
 #include <sys/stat.h>
 #include "../app/app_int.h"
@@ -109,6 +111,27 @@ enum { K_ENTER = 0x28, K_ESC = 0x29, K_BACKSPACE = 0x2a, K_TAB = 0x2b, K_F1 = 0x
        K_F4 = 0x3d, K_F8 = 0x41, K_F9 = 0x42, K_LEFT = 0x50, K_RIGHT = 0x4f, K_DOWN = 0x51, K_UP = 0x52 };
 
 static uint32_t pixels[CORE_W * CORE_H];
+
+/* In the open menu: puts the cursor on `item`, opening `category` first when they differ. */
+static void
+menu_to(int category, int item)
+{
+    for (int k = 0; k < 12 && app_menu_item(app) != category; k++)
+        pad(PAD_DOWN);
+    if (app_menu_item(app) != category) {
+        fprintf(stderr, "menu: no category %d\n", category);
+        exit(4);
+    }
+    if (category == item)
+        return;
+    pad(PAD_CROSS);
+    for (int k = 0; k < 12 && app_menu_item(app) != item; k++)
+        pad(PAD_DOWN);
+    if (app_menu_item(app) != item) {
+        fprintf(stderr, "menu: no item %d\n", item);
+        exit(4);
+    }
+}
 
 static uint32_t
 border(void)
@@ -412,21 +435,21 @@ main(int argc, char **argv)
     frames(60, 0, 0, "21_state_loaded.png");
     CHECK(strstr(app->toast, "State loaded") && picture_hash() == clean);
     pad(PAD_OPTIONS);
-    pad(PAD_DOWN);
-    pad(PAD_DOWN);
+    menu_to(MI_CAT_GAME, MI_SAVE);
     pad(PAD_CROSS); /* Save state: the slots */
     pad(PAD_RIGHT);
     pad(PAD_CROSS);
     frames(20, 0, 0, NULL);
     CHECK(app->screen == SC_PLAY && app->slot == 1);
     pad(PAD_OPTIONS);
-    for (int k = 0; k < 3; k++)
-        pad(PAD_DOWN);
+    menu_to(MI_CAT_GAME, MI_LOADSTATE);
     pad(PAD_CROSS);
     frames(3, 0, 0, "22_slots.png");
     CHECK(app->screen == SC_STATES && app->slot_used[0] && app->slot_used[1] && !app->slot_used[2]);
+    pad(PAD_CIRCLE); /* the slots, the page, the menu */
     pad(PAD_CIRCLE);
     pad(PAD_CIRCLE);
+    CHECK(app->screen == SC_PLAY);
     key(K_F9, 0);
     snprintf(path, sizeof(path), "%s/screenshots", argv[1]);
     CHECK(count_files(path, first, sizeof(first)) == 1 && strstr(first, "welcome 001.png"));
@@ -447,8 +470,9 @@ main(int argc, char **argv)
 
     /* give Square the letter M, and see it work and be remembered */
     pad(PAD_OPTIONS);
-    for (int k = 0; k < 5; k++)
-        pad(PAD_DOWN);
+    frames(200, 0, 0, "36_menu_main.png"); /* long enough for the last message to go */
+    menu_to(MI_CAT_CONTROLS, MI_BUTTONS);
+    frames(3, 0, 0, "37_menu_controls.png");
     pad(PAD_CROSS);
     CHECK(app->screen == SC_BUTTONS);
     for (int k = 0; k < PB_SQUARE; k++)
@@ -457,6 +481,8 @@ main(int argc, char **argv)
         pad(PAD_RIGHT);
     frames(3, 0, 0, "24_buttons.png");
     pad(PAD_CIRCLE);
+    pad(PAD_CIRCLE);
+    CHECK(app->screen == SC_MENU && app->menu_page == MP_MAIN && app_menu_item(app) == MI_CAT_CONTROLS);
     pad(PAD_CIRCLE);
     CHECK(app->screen == SC_PLAY);
     frames(20, 0, 0, NULL);
@@ -541,14 +567,23 @@ main(int argc, char **argv)
         for (int c = 0; c < COVER_TEXTURES; c++)
             found |= app->cover[c].image >= 0 && app->cover[c].id == 3012;
         CHECK(found);
+        /* any shape of picture covers the whole case: no corner is left bare */
+        static uint32_t white[400 * 400], fitted[COVER_W * COVER_H];
+        static int const shapes[][2] = {{400, 100}, {100, 400}, {40, 30}};
+        for (int i = 0; i < 400 * 400; i++)
+            white[i] = 0xffffffffu;
+        for (int k = 0; k < 3; k++) {
+            covers_fit(white, shapes[k][0], shapes[k][1], fitted);
+            CHECK(fitted[0] == 0xffffffffu && fitted[COVER_W - 1] == 0xffffffffu &&
+                  fitted[COVER_W * (COVER_H - 1)] == 0xffffffffu && fitted[COVER_W * COVER_H - 1] == 0xffffffffu);
+        }
     }
     printf("[test] a game's own cover is fetched and shown: ok\n");
     key(K_ENTER, 0);
     frames(200, 0, 0, NULL);
     CHECK(app->game_id == 3012);
     pad(PAD_OPTIONS);
-    for (int k = 0; k < 6; k++)
-        pad(PAD_DOWN);
+    menu_to(MI_CAT_GAME, MI_EXTRAS);
     pad(PAD_CROSS);
     CHECK(app->screen == SC_EXTRAS);
     while ((step_line = __LINE__), app->extras.file[app->extras.row].kind != DB_EX_CHEATS)
@@ -567,15 +602,101 @@ main(int argc, char **argv)
     key(K_ESC, 0);
     CHECK(app->screen == SC_MENU);
     pad(PAD_CIRCLE);
+    pad(PAD_CIRCLE);
+    CHECK(app->screen == SC_PLAY);
+
+    /* rewind: a byte is changed twice, and holding L2 brings each earlier value back */
+    {
+        struct emu_status before;
+        key(K_F8, 0);
+        while ((step_line = __LINE__), app->mine[app->mine_row].kind != MINE_BASIC)
+            key(K_UP, 0);
+        key(K_ENTER, 0);
+        frames(150, 0, 0, NULL);
+        core_poke(8, 40000, 11);
+        frames(100, 0, 0, NULL);
+        core_poke(8, 40000, 22);
+        frames(40, 0, 0, NULL);
+        emu_status(&before);
+        CHECK(before.rewind_ms >= 4000 && !before.rewinding);
+        frames(9, 0, PAD_L2, "32_rewind.png"); /* a moment a frame here: past the second change only */
+        emu_status(&st);
+        CHECK(st.rewinding && core_peek(40000) == 11 && st.rewind_ms < before.rewind_ms);
+        frames(600, 0, PAD_L2, NULL); /* far past the start: it stops at the oldest moment */
+        emu_status(&st);
+        CHECK(st.rewinding && st.rewind_ms == 0);
+        unsigned at = st.frames;
+        frames(60, 0, 0, NULL);
+        emu_status(&st);
+        CHECK(!st.rewinding && st.frames >= at + 50);
+        frames(5, 0, 0, NULL);
+        printf("[test] rewind goes back, stops at the oldest moment and carries on: ok\n");
+    }
+
+    /* the shelf's filters, and a stick put in and taken out */
+    {
+        char usb[512], from[600], to[700];
+        key(K_F8, 0);
+        CHECK(app->tab == TAB_MINE);
+        if (app->set.view)
+            key(K_F3, 0);
+        int all = app->mine_count;
+        key(K_F2, 0);
+        CHECK(app->set.filter == FILTER_FAVOURITES && app->mine_count >= 1 && app->mine_count < all);
+        for (int i = 0; i < app->mine_count; i++)
+            CHECK(app->mine[i].favourite);
+        frames(40, 0, 0, "33_favourites.png");
+        key(K_F2, 0);
+        CHECK(app->set.filter == FILTER_RECENT && app->mine_count >= 2);
+        frames(40, 0, 0, "34_recent.png");
+        char first[256];
+        snprintf(first, sizeof(first), "%s", app->mine[1].name);
+        key(K_RIGHT, 0);
+        CHECK(app->mine_row == 1);
+        key(K_ENTER, 0); /* playing the second makes it the newest */
+        frames(60, 0, 0, NULL);
+        key(K_F8, 0);
+        CHECK(!strcmp(app->mine[0].name, first));
+        key(K_F2, 0);
+        CHECK(app->set.filter == FILTER_ALL && app->mine_count == all);
+        printf("[test] favourites and recently played filter the shelf: ok\n");
+
+        snprintf(usb, sizeof(usb), "%s/usb0", argv[1]);
+        mkdir(usb, 0777);
+        snprintf(usb, sizeof(usb), "%s/usb0/Furry5ZX", argv[1]);
+        mkdir(usb, 0777);
+        snprintf(from, sizeof(from), "%s/demo/welcome.tap", argv[2]);
+        snprintf(to, sizeof(to), "%s/Stick Game.tap", usb);
+        FILE *in_f = fopen(from, "rb"), *out_f = fopen(to, "wb");
+        CHECK(in_f && out_f);
+        for (int ch; (ch = fgetc(in_f)) != EOF;)
+            fputc(ch, out_f);
+        fclose(in_f);
+        fclose(out_f);
+        frames(130, 0, 0, NULL);
+        CHECK(app->mine_count == all + 1);
+        while ((step_line = __LINE__), app->mine[app->mine_row].kind != MINE_USB)
+            key(K_RIGHT, 0);
+        frames(40, 0, 0, "35_usb.png");
+        key(K_ENTER, 0);
+        frames(100, 0, 0, NULL);
+        emu_status(&st);
+        CHECK(st.load_result == 2);
+        key(K_F8, 0);
+        CHECK(!remove(to) && !rmdir(usb));
+        frames(130, 0, 0, NULL);
+        CHECK(app->mine_count == all);
+        printf("[test] games on a USB stick appear, play, and leave with the stick: ok\n");
+    }
 
     /* machine, picture, guide, exit */
     key(K_F8, 0);
     pad(PAD_OPTIONS);
-    for (int k = 0; k < 8; k++)
-        pad(PAD_DOWN);
+    menu_to(MI_CAT_TAPE, MI_MACHINE);
     pad(PAD_RIGHT); /* Automatic -> 48K -> 128K */
     pad(PAD_RIGHT);
     frames(3, 0, 0, "16_machine.png");
+    pad(PAD_CIRCLE);
     pad(PAD_CIRCLE);
     CHECK(app->set.model == 128 && app->screen == SC_HOME);
     /* a chosen machine is used for loading: the downloaded 48K game and your own files */
@@ -595,16 +716,17 @@ main(int argc, char **argv)
     CHECK(st.load_result == 2 && st.model == 128);
     printf("[test] the chosen machine is kept when loading: ok\n");
     pad(PAD_OPTIONS);
-    for (int k = 0; k < 16; k++)
-        pad(PAD_DOWN);
+    menu_to(MI_CAT_DISPLAY, MI_WELCOME);
     pad(PAD_RIGHT); /* no welcome program next time */
     frames(3, 0, 0, "18_menu_welcome.png");
     CHECK(!app->set.welcome);
-    pad(PAD_DOWN);
+    pad(PAD_CIRCLE);
+    menu_to(MI_CAT_CONTROLS, MI_KEYS);
     pad(PAD_CROSS);
     frames(3, 0, 0, "17_guide.png");
     pad(PAD_CIRCLE);
-    pad(PAD_DOWN);
+    pad(PAD_CIRCLE);
+    menu_to(MI_EXIT, MI_EXIT);
     pad(PAD_CROSS);
     CHECK(app_wants_exit(app));
     app_shutdown(app);
