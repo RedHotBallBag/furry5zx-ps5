@@ -11,6 +11,7 @@
 #include "app.h"
 #include "keymap.h"
 #include "covers.h"
+#include "import.h"
 #include "ui.h"
 #include "../db/db.h"
 #include "../net/fetch.h"
@@ -25,7 +26,7 @@ enum tab { TAB_MINE, TAB_LIBRARY };
 
 /* what the menu can hold; the MI_CAT_ rows open a page of their own */
 enum menu_item {
-    MI_RESUME, MI_GAMES, MI_CAT_GAME, MI_CAT_TAPE, MI_CAT_CONTROLS, MI_CAT_DISPLAY, MI_EXIT,
+    MI_RESUME, MI_GAMES, MI_CAT_GAME, MI_CAT_TAPE, MI_CAT_CONTROLS, MI_CAT_DISPLAY, MI_IMPORT, MI_EXIT,
     MI_SAVE, MI_LOADSTATE, MI_SHOT, MI_EXTRAS, MI_RESET,
     MI_MACHINE, MI_TAPE, MI_LOADING,
     MI_JOYSTICK, MI_ARROWS, MI_BUTTONS, MI_OSK, MI_KEYS,
@@ -33,7 +34,7 @@ enum menu_item {
     MI_COUNT
 };
 enum menu_page { MP_MAIN, MP_GAME, MP_TAPE, MP_CONTROLS, MP_DISPLAY, MP_COUNT };
-enum popup { POP_NONE, POP_GENRE, POP_TYPE, POP_DOWNLOAD };
+enum popup { POP_NONE, POP_GENRE, POP_TYPE, POP_DOWNLOAD, POP_DELETE, POP_IMPORT };
 
 struct settings {
     int model, joystick, arrows, picture, size, classic, tab, sort, view, welcome, filter;
@@ -42,7 +43,6 @@ struct settings {
 enum mine_kind { MINE_BASIC, MINE_WELCOME, MINE_FILE, MINE_DOWNLOAD, MINE_USB };
 enum filter { FILTER_ALL, FILTER_FAVOURITES, FILTER_RECENT, FILTER_COUNT };
 #define MAX_RECENT 30
-#define USB_PORTS 8
 
 struct mine {
     char name[256];  /* the file's name */
@@ -61,7 +61,7 @@ struct mine {
 /* What a frame's keyboard and pad mean to a list or menu. */
 struct nav {
     bool up, down, left, right, ok, back, page_up, page_down;
-    bool tab_prev, tab_next, tab, favourite, search, genre, sort, menu, erase, extras;
+    bool tab_prev, tab_next, tab, favourite, search, genre, sort, menu, erase, extras, remove, import;
     char typed[8];
     int typed_count;
 };
@@ -141,6 +141,8 @@ struct app {
     int *results;
     int result_count, lib_row, lib_top;
     int pop_row;
+    char doomed[256];            /* the download POP_DELETE asks about */
+    bool imported;               /* the shelf has caught up with a finished import */
     char favourites[MAX_FAVOURITES][270];
     int favourite_count;
     char recent[MAX_RECENT][270]; /* newest first */
@@ -230,6 +232,7 @@ void flow_draw(struct app *a, struct vkr *r);
 void home_init(struct app *a);
 void home_ready(struct app *a); /* the database has arrived */
 void home_open(struct app *a);
+void home_import(struct app *a); /* from the menu or the shelf: copies the games off a stick */
 void home_input(struct app *a, struct nav const *n);
 void home_update(struct app *a);
 void home_draw(struct app *a, struct vkr *r, struct app_input const *in);

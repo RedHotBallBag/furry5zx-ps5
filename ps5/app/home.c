@@ -16,10 +16,6 @@
 #define ROW_H 54.0f
 #define LIST_Y 226.0f
 #define TYPE_COLS 10
-/* a stick holds its games in a folder of ours: /mnt/usb0/Furry5ZX and so on */
-#ifndef F5_USB_ROOT
-#define F5_USB_ROOT "/mnt/usb"
-#endif
 
 static char const *const sort_names[DB_SORTS] = {"Name", "Rating", "Newest"};
 static char const *const filter_names[FILTER_COUNT] = {"All games", "Favourites", "Recently played"};
@@ -209,6 +205,13 @@ scan_folder(struct app *a, char const *dir, enum mine_kind kind, int usb)
     while ((e = readdir(d))) {
         if (!loadable(e->d_name))
             continue;
+        if (kind == MINE_USB) { /* once copied to the console it is shown from there */
+            char mine_path[700];
+            struct stat st;
+            snprintf(mine_path, sizeof(mine_path), "%s/roms/%s", a->env.data_dir, e->d_name);
+            if (!stat(mine_path, &st))
+                continue;
+        }
         struct mine *m = mine_add(a, kind, e->d_name, e->d_name);
         if (!m)
             break;
@@ -474,6 +477,48 @@ choose_mine(struct app *a)
     app_play(a, path, m->title, m->model, m->id);
 }
 
+/* Only games we fetched can be deleted here: they can be fetched again. Your own files are left. */
+static void
+ask_delete(struct app *a)
+{
+    if (a->mine_row >= a->mine_count)
+        return;
+    struct mine const *m = &a->mine[a->mine_row];
+    if (m->kind != MINE_DOWNLOAD) {
+        app_toast(a, "Only downloaded games can be deleted here");
+        return;
+    }
+    snprintf(a->doomed, sizeof(a->doomed), "%s", m->name);
+    a->popup = POP_DELETE;
+}
+
+static void
+delete_download(struct app *a)
+{
+    char path[600];
+    snprintf(path, sizeof(path), "%s/downloads/%s", a->env.data_dir, a->doomed);
+    bool gone = !remove(path);
+    a->env.log("delete %s -> %d", path, gone);
+    app_toast(a, gone ? "Deleted. Saved states are kept." : "The game could not be deleted");
+    scan_mine(a); /* the row keeps its number, so the next tape takes its place */
+}
+
+static void
+switch_tab(struct app *a, enum tab t);
+
+void
+home_import(struct app *a)
+{
+    char games[320];
+    home_open(a);
+    a->tab = TAB_MINE;
+    a->set.tab = 0;
+    snprintf(games, sizeof(games), "%s/roms", a->env.data_dir);
+    a->imported = false;
+    import_start(F5_USB_ROOT, games, a->env.log, a->env.threaded);
+    a->popup = POP_IMPORT;
+}
+
 static void
 switch_tab(struct app *a, enum tab t)
 {
@@ -508,6 +553,27 @@ popup_input(struct app *a, struct nav const *n)
         if (n->back) {
             net_abort();
             a->want_id = 0;
+            a->popup = POP_NONE;
+        }
+        return;
+    }
+    if (a->popup == POP_IMPORT) {
+        struct import_status s;
+        import_status(&s);
+        if (!s.done) {
+            if (n->back)
+                import_cancel();
+        } else if (n->ok || n->back || n->erase) {
+            import_end();
+            a->popup = POP_NONE;
+        }
+        return;
+    }
+    if (a->popup == POP_DELETE) {
+        if (n->ok) {
+            a->popup = POP_NONE;
+            delete_download(a);
+        } else if (n->back || n->erase || n->search) {
             a->popup = POP_NONE;
         }
         return;
@@ -567,12 +633,20 @@ home_input(struct app *a, struct nav const *n)
         return;
     }
     bool mine = a->tab == TAB_MINE;
+    if (mine && (n->import || n->tab_prev)) { /* F10 or L1 */
+        home_import(a);
+        return;
+    }
     if (mine && n->genre) { /* F2 or L3: which games are shown */
         a->set.filter = (a->set.filter + 1) % FILTER_COUNT;
         app_settings_save(a);
         a->mine_row = a->mine_top = 0;
         a->mine_count = 0; /* nothing to hold on to: start at the front */
         scan_mine(a);
+        return;
+    }
+    if (mine && (n->search || n->remove)) { /* Triangle or Delete */
+        ask_delete(a);
         return;
     }
     if (mine && n->sort) { /* F3 or R3: tapes or list */
@@ -664,6 +738,15 @@ home_input(struct app *a, struct nav const *n)
 void
 home_update(struct app *a)
 {
+    if (a->popup == POP_IMPORT) {
+        struct import_status s;
+        import_tick();
+        import_status(&s);
+        if (s.done && !a->imported) {
+            a->imported = true;
+            scan_mine(a); /* the new games are on the shelf behind the message */
+        }
+    }
     /* a stick put in or taken out while the shelf is up */
     if (a->tab == TAB_MINE && a->popup == POP_NONE && a->now - a->usb_look > 2.0) {
         a->usb_look = a->now;
@@ -824,6 +907,7 @@ draw_list(struct app *a, struct vkr *r)
         else
             snprintf(name, sizeof(name), "%s: %d", filter_names[a->set.filter], a->mine_count);
         vkr_text(r, VKR_SANS, 25, 90, 172, DIM, name);
+        ui_text_right(r, VKR_SANS, 22, 1186, 175, WHITE, "L1 / F10: import from USB");
     } else {
         vkr_rrect(r, 82, 164, 640, 46, 10, VKR_RGB(8, 9, 14));
         if (a->query.text[0]) {
@@ -895,6 +979,57 @@ draw_popup(struct app *a, struct vkr *r)
         vkr_text(r, VKR_SANS, 22, 600, 646, DIM, "Esc or Circle: cancel");
         return;
     }
+    if (a->popup == POP_IMPORT) {
+        struct import_status s;
+        import_status(&s);
+        vkr_rrect(r, 510, 340, 900, 400, 22, PANEL_SOLID);
+        ui_stripes(r, 1230, 340, 26, 70);
+        vkr_text(r, VKR_SANS_BOLD, 36, 550, 368, WHITE, "Import games from USB");
+        if (!s.done) {
+            if (s.copied + s.had + s.failed)
+                snprintf(line, sizeof(line), "Copying %d of %d", s.copied + s.had + s.failed + 1, s.found);
+            else
+                snprintf(line, sizeof(line), "Looking through your drive... %d games found", s.found);
+            vkr_text(r, VKR_SANS_BOLD, 30, 550, 460, ACCENT, line);
+            float t = (float)(a->now - (double)(long long)a->now);
+            vkr_rrect(r, 550, 540, 820, 12, 6, VKR_RGB(40, 42, 56));
+            vkr_rrect(r, 550 + t * 660.0f, 540, 160, 12, 6, ACCENT);
+            vkr_text(r, VKR_SANS, 22, 550, 692, DIM, "Esc or Circle: stop");
+            return;
+        }
+        char const *head = s.copied              ? "Done"
+                           : !s.drives           ? "No USB drive found"
+                           : !s.found            ? "No Spectrum games found on the drive"
+                           : s.had == s.found    ? "You already have all of them"
+                           : s.stopped           ? "Stopped"
+                                                 : "Nothing could be copied";
+        vkr_text(r, VKR_SANS_BOLD, 30, 550, 454, ACCENT, head);
+        if (s.found) {
+            snprintf(line, sizeof(line), "%d copied to My Games,  %d already there,  %d failed", s.copied, s.had, s.failed);
+            vkr_text(r, VKR_SANS, 27, 550, 520, WHITE, line);
+        }
+        ui_wrap(r, VKR_SANS, 24, 550, 580, 820, 3, DIM,
+                !s.drives ? "Plug the drive in and try again. FAT32 and exFAT drives are the ones to use."
+                : !s.found
+                    ? "TAP, TZX, PZX, CSW, Z80, SNA, SZX and DSK files are looked for, in any folder, zipped or not."
+                    : "The copies stay on the console, so you can take the drive out.");
+        vkr_text(r, VKR_SANS_BOLD, 25, 550, 686, WHITE, "Enter or Cross: close");
+        return;
+    }
+    if (a->popup == POP_DELETE) {
+        char const *title = a->doomed;
+        for (int i = 0; i < a->mine_count; i++)
+            if (a->mine[i].kind == MINE_DOWNLOAD && !strcmp(a->mine[i].name, a->doomed))
+                title = a->mine[i].title;
+        vkr_rrect(r, 560, 360, 800, 360, 22, PANEL_SOLID);
+        ui_stripes(r, 1180, 360, 26, 70);
+        vkr_text(r, VKR_SANS_BOLD, 36, 600, 388, WHITE, "Delete this game?");
+        ui_wrap(r, VKR_SANS_BOLD, 30, 600, 462, 720, 2, ACCENT, title);
+        ui_wrap(r, VKR_SANS, 25, 600, 560, 720, 2, DIM,
+                "It leaves your shelf. Saved states are kept, and you can download it again from the Library.");
+        vkr_text(r, VKR_SANS_BOLD, 25, 600, 662, WHITE, "Enter or Cross: delete     Esc or Circle: keep it");
+        return;
+    }
     if (a->popup == POP_GENRE) {
         int count = db_category_count(a->db);
         float h = 130.0f + (float)count * 58.0f, y0 = (VKR_H - h) * 0.5f;
@@ -963,6 +1098,8 @@ home_draw(struct app *a, struct vkr *r, struct app_input const *in)
             ui_text_centre(r, on ? VKR_SANS_BOLD : VKR_SANS, 22, fx + 102, 149, on ? ACCENT : DIM, filter_names[i]);
             fx += 228.0f;
         }
+        vkr_rrect(r, 1500, 140, 360, 44, 22, VKR_RGBA(34, 36, 50, 220));
+        ui_text_centre(r, VKR_SANS, 22, 1680, 149, WHITE, "L1 / F10: import from USB");
         if (!a->mine_count)
             ui_text_centre(r, VKR_SANS, 32, VKR_W * 0.5f, 460, DIM,
                            a->set.filter == FILTER_FAVOURITES ? "No favourites yet. F4 or Square marks one."
@@ -973,7 +1110,7 @@ home_draw(struct app *a, struct vkr *r, struct app_input const *in)
     }
     vkr_text(r, VKR_SANS, 22, 62, 1036, DIM,
              a->tab == TAB_MINE
-                 ? "Enter / Cross: play   F2 / L3: show   F3 / R3: tapes or list   F4 / Square: favourite   F5 / touchpad: extras   Tab / R1: library   F1 / Options: settings"
+                 ? "Enter / Cross: play   F2 / L3: show   F3 / R3: view   F4 / Square: favourite   Del / Triangle: delete   F5 / touchpad: extras   Tab / R1: library   F1 / Options: menu"
                  : "Enter / Cross: play     F2 / L3: genre     F3 / R3: sort     F4 / Square: favourite     F5 / touchpad: extras     Tab / L1: my games     F1 / Options: settings");
     if (a->popup != POP_NONE)
         draw_popup(a, r);

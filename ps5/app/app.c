@@ -18,6 +18,7 @@ static char const *const menu_labels[MI_COUNT] = {
     [MI_CAT_TAPE] = "Machine and tape",
     [MI_CAT_CONTROLS] = "Controls",
     [MI_CAT_DISPLAY] = "Picture and start-up",
+    [MI_IMPORT] = "Import games from USB",
     [MI_EXIT] = "Exit to PS5",
     [MI_SAVE] = "Save state",
     [MI_LOADSTATE] = "Load state",
@@ -43,14 +44,14 @@ static char const *const menu_notes[MI_COUNT] = {
     [MI_CAT_CONTROLS] = "Joystick, keys, buttons, guide",
     [MI_CAT_DISPLAY] = "Screen look and welcome program",
 };
-#define PAGE_ROWS 7
+#define PAGE_ROWS 8
 static struct {
     char const *title;
     int opened_by, count;
     int item[PAGE_ROWS];
 } const pages[MP_COUNT] = {
-    [MP_MAIN] = {"Menu", MI_RESUME, 7,
-                 {MI_RESUME, MI_GAMES, MI_CAT_GAME, MI_CAT_TAPE, MI_CAT_CONTROLS, MI_CAT_DISPLAY, MI_EXIT}},
+    [MP_MAIN] = {"Menu", MI_RESUME, 8,
+                 {MI_RESUME, MI_GAMES, MI_CAT_GAME, MI_CAT_TAPE, MI_CAT_CONTROLS, MI_CAT_DISPLAY, MI_IMPORT, MI_EXIT}},
     [MP_GAME] = {"Saves and extras", MI_CAT_GAME, 5, {MI_SAVE, MI_LOADSTATE, MI_SHOT, MI_EXTRAS, MI_RESET}},
     [MP_TAPE] = {"Machine and tape", MI_CAT_TAPE, 3, {MI_MACHINE, MI_TAPE, MI_LOADING}},
     [MP_CONTROLS] = {"Controls", MI_CAT_CONTROLS, 5, {MI_JOYSTICK, MI_ARROWS, MI_BUTTONS, MI_OSK, MI_KEYS}},
@@ -207,6 +208,8 @@ void
 app_shutdown(struct app *a)
 {
     app_settings_save(a);
+    import_cancel();
+    import_end();
     covers_stop();
     fetch_stop();
     emu_stop();
@@ -332,6 +335,7 @@ menu_input(struct app *a, struct nav const *n)
     switch (item) {
     case MI_RESUME: app_go(a, SC_PLAY); break;
     case MI_GAMES: home_open(a); break;
+    case MI_IMPORT: home_import(a); break;
     case MI_SAVE: play_states_open(a, false); break;
     case MI_LOADSTATE: play_states_open(a, true); break;
     case MI_OSK:
@@ -427,6 +431,10 @@ input(struct app *a, struct app_input const *in, double now, struct emu_status c
             snprintf(a->toast, sizeof(a->toast), "Arrow keys: %s", arrow_names[a->set.arrows]);
             a->toast_until = now + 3.0;
             break;
+        case 0x43: /* F10: on the shelf, import from USB (while playing it is held to hurry) */
+            if (was == SC_HOME)
+                n.import = true;
+            break;
         case 0x41: /* F8: to the games */
             if (was == SC_PLAY || was == SC_MENU) {
                 home_open(a);
@@ -518,6 +526,7 @@ input(struct app *a, struct app_input const *in, double now, struct emu_status c
         n.right |= u == 0x4f;
         n.ok |= u == 0x28 || u == 0x58;
         n.erase |= u == 0x2a;
+        n.remove |= u == 0x4c; /* Delete */
         n.page_up |= u == 0x4b;
         n.page_down |= u == 0x4e;
         /* letters, digits and punctuation, for the search */
@@ -596,8 +605,8 @@ draw_menu(struct app *a, struct vkr *r, struct emu_status const *st, struct app_
         int i = pages[a->menu_page].item[row];
         bool category = menu_notes[i] != NULL, on = row == a->menu_row;
         /* the main menu's rows are taller: a category says what is in it */
-        float step = a->menu_page == MP_MAIN ? 104.0f : 78.0f, tall = step - 12.0f;
-        float y = 200.0f + (float)row * step;
+        float step = a->menu_page == MP_MAIN ? 100.0f : 78.0f, tall = step - 12.0f;
+        float y = 192.0f + (float)row * step;
         vkr_rrect(r, 118, y, 804, tall, 14, on ? ACCENT : VKR_RGBA(255, 255, 255, 10));
         uint32_t c = on ? VKR_RGB(20, 20, 26) : WHITE;
         float text_y = category ? y + 14.0f : y + (tall - 38.0f) * 0.5f;
@@ -659,7 +668,7 @@ draw_keys(struct vkr *r)
         {"F7 (hold)", "rewind"},
         {"F8", "back to the games"},
         {"F9 / F11", "screenshot, on-screen keyboard"},
-        {"F10 (hold)", "fast forward"},
+        {"F10", "fast forward (hold), on the shelf: import from USB"},
     };
     static char const *const pad[][2] = {
         {"D-pad, left stick", "joystick"}, {"Cross", "fire"},   {"Square", "SPACE"},  {"Triangle", "ENTER"},

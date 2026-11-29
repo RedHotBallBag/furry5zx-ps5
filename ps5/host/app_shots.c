@@ -689,6 +689,98 @@ main(int argc, char **argv)
         printf("[test] games on a USB stick appear, play, and leave with the stick: ok\n");
     }
 
+    /* import: games anywhere on a stick are copied in, once */
+    {
+        char usb[512], deep[600], to[800];
+        CHECK(app->screen == SC_HOME && app->tab == TAB_MINE);
+        int all = app->mine_count;
+        snprintf(usb, sizeof(usb), "%s/usb0", argv[1]);
+        rmdir(usb); /* left, empty, by the shelf test */
+        pad(PAD_L1); /* no stick yet */
+        frames(5, 0, 0, NULL);
+        struct import_status s;
+        import_status(&s);
+        CHECK(app->popup == POP_IMPORT && s.done && !s.drives);
+        pad(PAD_CROSS);
+        CHECK(app->popup == POP_NONE);
+        snprintf(usb, sizeof(usb), "%s/usb1", argv[1]);
+        mkdir(usb, 0777);
+        snprintf(deep, sizeof(deep), "%s/Old games", usb);
+        mkdir(deep, 0777);
+        snprintf(deep, sizeof(deep), "%s/Old games/more", usb);
+        mkdir(deep, 0777);
+        write_file(usb, "Top Level.tap", "one");
+        write_file(deep, "Buried.z80", "two");
+        write_file(deep, "photo.jpg", "not a game");
+        write_file(deep, "other console.rom", "not ours");
+        write_file(deep, "holiday.zip", "not even a zip");
+        snprintf(to, sizeof(to), "cp '%s' '%s/Zipped.zip'", fake_net_game_file, deep);
+        CHECK(!system(to));
+        key(0x43, 0); /* F10 */
+        frames(5, 0, 0, "39_import.png");
+        import_status(&s);
+        CHECK(app->popup == POP_IMPORT && s.done && s.drives == 1 && s.found == 3 && s.copied == 3 && !s.failed);
+        CHECK(app->mine_count == all + 3);
+        pad(PAD_CROSS);
+        pad(PAD_L1); /* again: nothing is copied twice */
+        frames(5, 0, 0, NULL);
+        import_status(&s);
+        CHECK(s.found == 3 && !s.copied && s.had == 3 && app->mine_count == all + 3);
+        pad(PAD_CIRCLE);
+        write_file(usb, "Top Level.tap", "a different one");
+        pad(PAD_L1);
+        frames(5, 0, 0, NULL);
+        import_status(&s);
+        CHECK(s.copied == 1 && s.had == 2);
+        snprintf(to, sizeof(to), "%s/roms/Top Level (2).tap", argv[1]);
+        CHECK(!access(to, F_OK));
+        pad(PAD_CROSS);
+        /* and from the menu */
+        pad(PAD_OPTIONS);
+        menu_to(MI_IMPORT, MI_IMPORT);
+        frames(3, 0, 0, "40_menu_import.png");
+        pad(PAD_CROSS);
+        CHECK(app->screen == SC_HOME && app->popup == POP_IMPORT);
+        frames(5, 0, 0, NULL);
+        pad(PAD_CROSS);
+        CHECK(app->popup == POP_NONE);
+        printf("[test] games are imported from anywhere on a stick, once each: ok\n");
+    }
+
+    /* a downloaded game is deleted from the shelf, after asking; your own files are not */
+    {
+        char dir[512], one[300];
+        CHECK(app->screen == SC_HOME && app->tab == TAB_MINE);
+        snprintf(dir, sizeof(dir), "%s/downloads", argv[1]);
+        int files = count_files(dir, one, sizeof(one)), all = app->mine_count;
+        CHECK(files >= 1);
+        snprintf(one, sizeof(one), "%s/downloads/Unwanted [1 m48].tap", argv[1]);
+        FILE *extra = fopen(one, "wb");
+        CHECK(extra);
+        fputs("x", extra);
+        fclose(extra);
+        key(K_TAB, 0);
+        key(K_TAB, 0); /* look again */
+        CHECK(app->mine_count == all + 1);
+        while ((step_line = __LINE__), app->mine[app->mine_row].kind != MINE_FILE)
+            key(K_RIGHT, 0);
+        pad(PAD_TRIANGLE);
+        CHECK(app->popup == POP_NONE && strstr(app->toast, "Only downloaded"));
+        while ((step_line = __LINE__), strcmp(app->mine[app->mine_row].name, "Unwanted [1 m48].tap"))
+            key(K_RIGHT, 0);
+        pad(PAD_TRIANGLE);
+        CHECK(app->popup == POP_DELETE);
+        frames(40, 0, 0, "38_delete.png");
+        pad(PAD_CIRCLE); /* keep it */
+        CHECK(app->popup == POP_NONE && app->mine_count == all + 1 && !access(one, F_OK));
+        key(0x4c, 0); /* the Delete key */
+        CHECK(app->popup == POP_DELETE);
+        pad(PAD_CROSS);
+        CHECK(app->popup == POP_NONE && app->mine_count == all && access(one, F_OK));
+        CHECK(app->mine_row < app->mine_count && count_files(dir, one, sizeof(one)) == files);
+        printf("[test] a downloaded game is deleted after asking: ok\n");
+    }
+
     /* machine, picture, guide, exit */
     key(K_F8, 0);
     pad(PAD_OPTIONS);
